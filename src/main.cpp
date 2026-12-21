@@ -11,16 +11,33 @@
 #include <Shader.h>
 #include <Texture.h>
 #include <Camera.h>
+#include <Mesh.h>
 
 #include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
 
 /* Window size */
 const unsigned int width = 800;
 const unsigned int height = 800;
-// const float FOVdegree = 45.0f;  // Field Of View Angle
+const float FOVdegree = 45.0f;  // Field Of View Angle
 // Named nearPlane/farPlane because <windows.h> defines "near" and "far" as macros
 const float nearPlane = 0.1f;
 const float farPlane = 100.0f;
+
+/* Path to the folder that contains the mesh files (.ply) to load.
+   The default path is relative to the "bin" folder: place the mesh files in "src/res/meshes/parts",
+   and they are copied to "bin/res/meshes/parts" when compiling.
+   A full path works as well, for example: "C:/Users/me/Downloads/parts" (use "/" and not "\" in the path).
+   While the folder doesn't exist (or the path is empty), the default shape is rendered instead */
+const std::string meshesFolder = "res/meshes/parts";
+
+/* Initial camera position: AL is about 6 units tall, stands with Y up and faces +Z */
+const glm::vec3 cameraPosition = glm::vec3(0.0f, -0.35f, 10.0f);
+
+/* Draw the edges of the meshes' triangles in black on top of the meshes (wireframe), to make their shapes visible */
+const bool meshesWireframe = true;
 
 /* Shape vertices coordinates with positions, colors, and corrected texCoords */
 float vertices[] = {
@@ -53,7 +70,7 @@ int main(int argc, char* argv[])
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
     /* Create a windowed mode window and its OpenGL context */
-    window = glfwCreateWindow(width, height, "OpenGL", NULL, NULL);
+    window = glfwCreateWindow(width, height, "AL", NULL, NULL);
     if (!window)
     {
         glfwTerminate();
@@ -94,6 +111,13 @@ int main(int argc, char* argv[])
         layout.Push<float>(2);  // texCoords
         va.AddBuffer(vb, layout);
 
+        /* Load all the meshes from the meshes folder (each mesh has its own VAO, VBO and EBO) */
+        std::vector<std::unique_ptr<Mesh>> meshes;
+        if (!meshesFolder.empty())
+        {
+            meshes = Mesh::LoadFolder(meshesFolder);
+        }
+
         /* Create texture */
         Texture texture("res/textures/white.png");
         texture.Bind();
@@ -113,14 +137,15 @@ int main(int argc, char* argv[])
 
         /* Create camera */
         Camera camera(width, height);
-        camera.SetOrthographic(nearPlane, farPlane);
+        camera.SetPosition(cameraPosition);
+        camera.SetPerspective(FOVdegree, nearPlane, farPlane);
         camera.EnableInputs(window);
 
         /* Loop until the user closes the window */
         while (!glfwWindowShouldClose(window))
         {
-            /* Set black background color */
-            GLCall(glClearColor(0.0f, 0.0f, 0.0f, 1.0f));
+            /* Set white background color */
+            GLCall(glClearColor(1.0f, 1.0f, 1.0f, 1.0f));
 
             /* Render here */
             GLCall(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
@@ -144,9 +169,36 @@ int main(int argc, char* argv[])
             shader.SetUniform4f("u_Color", color);
             shader.SetUniformMat4f("u_MVP", mvp);
             shader.SetUniform1i("u_Texture", 0);
-            va.Bind();
-            ib.Bind();
-            GLCall(glDrawElements(GL_TRIANGLES, ib.GetCount(), GL_UNSIGNED_INT, nullptr));
+
+            if (meshes.empty())
+            {
+                /* Draw the default shape */
+                va.Bind();
+                ib.Bind();
+                GLCall(glDrawElements(GL_TRIANGLES, ib.GetCount(), GL_UNSIGNED_INT, nullptr));
+            }
+            else
+            {
+                /* AL's parts are already in their correct positions: no initial translation or scale */
+                shader.SetUniformMat4f("u_MVP", proj * view);
+
+                /* The wireframe color (u_Color is multiplied by the mesh colors, so black is the only color that fits all the meshes) */
+                glm::vec4 wireframeColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+
+                for (const std::unique_ptr<Mesh>& mesh : meshes)
+                {
+                    /* Draw the mesh with its own colors */
+                    shader.SetUniform4f("u_Color", color);
+                    mesh->Draw();
+
+                    /* Draw the wireframe of the mesh on top of it (uses the same u_MVP, so it stays on the mesh) */
+                    if (meshesWireframe)
+                    {
+                        shader.SetUniform4f("u_Color", wireframeColor);
+                        mesh->DrawWireframe();
+                    }
+                }
+            }
 
             /* Swap front and back buffers */
             glfwSwapBuffers(window);

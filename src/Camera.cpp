@@ -1,5 +1,22 @@
 #include <Camera.h>
 
+void Camera::SetPosition(const glm::vec3& position)
+{
+    m_Position = position;
+    m_View = glm::lookAt(m_Position, m_Position + m_Orientation, m_Up);
+}
+
+void Camera::SetPerspective(float fovDegrees, float nearPlane, float farPlane)
+{
+    m_Fov = fovDegrees;
+    m_Near = nearPlane;
+    m_Far = farPlane;
+
+    // Reset Projection and View matrices
+    m_Projection = glm::perspective(glm::radians(fovDegrees), (float) m_Width / (float) m_Height, nearPlane, farPlane);
+    m_View = glm::lookAt(m_Position, m_Position + m_Orientation, m_Up);
+}
+
 void Camera::SetOrthographic(float nearPlane, float farPlane)
 {
     m_Near = nearPlane;

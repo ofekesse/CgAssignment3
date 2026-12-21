@@ -26,6 +26,7 @@ class Camera
         glm::vec3 m_Up = glm::vec3(0.0f, 1.0f, 0.0f);
 
         // Projection matrix parameters
+        float m_Fov = 45.0f;     // Field Of View Angle (degrees)
         float m_Near = 0.1f; 
         float m_Far = 100.0f;
         int m_Width;
@@ -45,6 +46,12 @@ class Camera
     public:
         Camera(int width, int height)
             : m_Width(width), m_Height(height) {};
+
+        // Place the camera (it keeps looking towards -Z)
+        void SetPosition(const glm::vec3& position);
+
+        // Update Projection matrix for Perspective mode
+        void SetPerspective(float fovDegrees, float nearPlane, float farPlane);
 
         // Update Projection matrix for Orthographic mode
         void SetOrthographic(float nearPlane, float farPlane);

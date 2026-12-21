@@ -220,6 +220,47 @@ Examples that use FFTW are available under `examples/fftw` (double precision) an
 `Notice:` With this tool you can run the OpenGL in Debugging mode as well.
 
 
+## How to load mesh files (.ply):
+
+The OpenGL Engine can load shapes from mesh files using the `Mesh` class (see [Mesh.h](src/Mesh.h)).
+
+1. Place all the mesh files (with the `.ply` extension) in the folder `src/res/meshes/parts` (create it if it doesn't exist).
+
+2. Compile and run the OpenGL Engine. \
+   The mesh files are copied to `bin/res/meshes/parts` together with the other resources, and all of them are loaded and rendered.
+
+3. (Optional) To load the mesh files from another folder, change the `meshesFolder` variable at the top of [main.cpp](src/main.cpp), for example:
+   ```
+   const std::string meshesFolder = "C:/Users/me/Downloads/parts";
+   ```
+   **Note:** Use `/` and not `\` in the path.
+
+**Note:** While the meshes folder doesn't exist (or has no `.ply` files), the default shape is rendered instead.
+
+Each loaded mesh provides:
+
+- `GetName()` - The file name without the extension (for example: `handL` for the file `handL.ply`).
+- `Draw()` - Draws the mesh with the current shader parameters (set `u_MVP` and `u_Color` before calling it):
+  ```
+  shader.SetUniformMat4f("u_MVP", mvp);
+  shader.SetUniform4f("u_Color", color);
+  mesh->Draw();
+  ```
+- `DrawWireframe()` - Draws only the edges of the mesh's triangles. Call it right after `Draw()` with `u_Color` set to black, so the wireframe always stays on its mesh.
+- `GetVertices()` and `GetIndices()` - The loaded data. Every vertex has 8 values: position (x, y, z), color (red, green, blue) and texture coordinates (always 0).
+
+A single mesh file can be loaded as well:
+```
+Mesh mesh("C:/Users/me/Downloads/parts/handL.ply");
+```
+
+**Notes:**
+- Only `.ply` files in the ASCII (text) format are supported, with a position and (optionally) a color per vertex.
+- The meshes have no texture and no lighting, so each one is rendered with its own colors only (using the white texture).
+- To make the shapes of the meshes visible, the `meshesWireframe` variable at the top of [main.cpp](src/main.cpp) draws the edges of their triangles in black on top of them. Set it to `false` to disable it.
+- A `Mesh` can't be copied. To keep several meshes, hold them by pointers (for example: `std::vector<std::unique_ptr<Mesh>>`, as `Mesh::LoadFolder` returns).
+
+
 ## MacOS known issue with "libglfw.3.dylib" file:
 
 The MacOS tends to block the file: "libglfw.3.dylib" which is crucial for running the OpenGL Engine. 
