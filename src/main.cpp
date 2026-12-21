@@ -21,7 +21,7 @@
 /* Window size */
 const unsigned int width = 800;
 const unsigned int height = 800;
-// const float FOVdegree = 45.0f;  // Field Of View Angle
+const float FOVdegree = 45.0f;  // Field Of View Angle
 // Named nearPlane/farPlane because <windows.h> defines "near" and "far" as macros
 const float nearPlane = 0.1f;
 const float farPlane = 100.0f;
@@ -33,8 +33,8 @@ const float farPlane = 100.0f;
    While the folder doesn't exist (or the path is empty), the default shape is rendered instead */
 const std::string meshesFolder = "res/meshes/parts";
 
-/* Scale of the loaded meshes, so that they fit in the default Orthographic view */
-const float meshesScale = 0.25f;
+/* Initial camera position: AL is about 6 units tall, stands with Y up and faces +Z */
+const glm::vec3 cameraPosition = glm::vec3(0.0f, -0.35f, 10.0f);
 
 /* Draw the edges of the meshes' triangles in black on top of the meshes (wireframe), to make their shapes visible */
 const bool meshesWireframe = true;
@@ -70,7 +70,7 @@ int main(int argc, char* argv[])
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
     /* Create a windowed mode window and its OpenGL context */
-    window = glfwCreateWindow(width, height, "OpenGL", NULL, NULL);
+    window = glfwCreateWindow(width, height, "AL", NULL, NULL);
     if (!window)
     {
         glfwTerminate();
@@ -137,7 +137,8 @@ int main(int argc, char* argv[])
 
         /* Create camera */
         Camera camera(width, height);
-        camera.SetOrthographic(nearPlane, farPlane);
+        camera.SetPosition(cameraPosition);
+        camera.SetPerspective(FOVdegree, nearPlane, farPlane);
         camera.EnableInputs(window);
 
         /* Loop until the user closes the window */
@@ -178,10 +179,8 @@ int main(int argc, char* argv[])
             }
             else
             {
-                /* Draw all the loaded meshes with the same Model matrix (scaled to fit the view) */
-                glm::mat4 meshesScl = glm::scale(glm::mat4(1.0f), glm::vec3(meshesScale));
-                glm::mat4 meshesModel = trans * rot * meshesScl;
-                shader.SetUniformMat4f("u_MVP", proj * view * meshesModel);
+                /* AL's parts are already in their correct positions: no initial translation or scale */
+                shader.SetUniformMat4f("u_MVP", proj * view);
 
                 /* The wireframe color (u_Color is multiplied by the mesh colors, so black is the only color that fits all the meshes) */
                 glm::vec4 wireframeColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
