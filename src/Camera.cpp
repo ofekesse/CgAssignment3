@@ -20,7 +20,7 @@ void Camera::Reset()
 {
     m_Position = m_InitialPosition;
     m_ModelRotation = glm::mat4(1.0f);
-    UpdateView();
+    SetPerspective(m_Fov, m_Near, m_Far);  // the first load is the Perspective view
 }
 
 void Camera::RotateModel(float yawDegrees, float pitchDegrees)
@@ -51,20 +51,42 @@ void Camera::SetPerspective(float fovDegrees, float nearPlane, float farPlane)
     m_Fov = fovDegrees;
     m_Near = nearPlane;
     m_Far = farPlane;
+    m_Orthographic = false;
 
     // Reset Projection and View matrices
     m_Projection = glm::perspective(glm::radians(fovDegrees), (float) m_Width / (float) m_Height, nearPlane, farPlane);
     UpdateView();
 }
 
-void Camera::SetOrthographic(float nearPlane, float farPlane)
+void Camera::SetOrthographic(float nearPlane, float farPlane, float orthoDistance)
 {
     m_Near = nearPlane;
     m_Far = farPlane;
+    m_Orthographic = true;
 
-    // Rest Projection and View matrices
+    // Same visible area as the perspective view at distance orthoDistance
+    float halfHeight = orthoDistance * std::tan(glm::radians(m_Fov) * 0.5f);
+    float halfWidth = halfHeight * (float) m_Width / (float) m_Height;
+    m_Left = -halfWidth;
+    m_Right = halfWidth;
+    m_Bottom = -halfHeight;
+    m_Top = halfHeight;
+
+    // Moving the camera forward / backward doesn't scale AL, but the parts that cross the Near or the Far plane are sliced
     m_Projection = glm::ortho(m_Left, m_Right, m_Bottom, m_Top, nearPlane, farPlane);
     UpdateView();
+}
+
+void Camera::ToggleProjection()
+{
+    if (m_Orthographic)
+    {
+        SetPerspective(m_Fov, m_Near, m_Far);
+    }
+    else
+    {
+        SetOrthographic(m_Near, m_Far);
+    }
 }
 
 /////////////////////
@@ -148,6 +170,14 @@ void KeyCallback(GLFWwindow* window, int key, int scanCode, int action, int mods
             ctx->pickedIndex = -1;
             std::cout << "Reset" << std::endl;
             break;
+        case GLFW_KEY_V:  // Perspective <-> Orthographic
+            ctx->camera->ToggleProjection();
+            std::cout << "Projection: " << (ctx->camera->IsOrthographic() ? "Orthographic" : "Perspective") << std::endl;
+            break;
+        case GLFW_KEY_L:  // rotation limits on / off
+            rig.limitsOn = !rig.limitsOn;
+            std::cout << "Rotation limits: " << (rig.limitsOn ? "ON" : "OFF") << std::endl;
+            break;
         case GLFW_KEY_P:  // Picking Mode on / off
             ctx->pickingMode = !ctx->pickingMode;
             ctx->pickedIndex = -1;
@@ -174,6 +204,11 @@ namespace
     float WorldUnitsPerPixel(const AppContext* ctx)
     {
         const Camera* camera = ctx->camera;
+        if (camera->IsOrthographic())
+        {
+            // The camera plane has the same size at every depth
+            return camera->GetOrthoHeight() / (float) ctx->height;
+        }
         float z = camera->GetFar() + ctx->pickedDepth * (camera->GetNear() - camera->GetFar());
         float tanAlpha = std::tan(glm::radians(camera->GetFov()) * 0.5f);
         return (camera->GetFar() / ((float) ctx->height * z)) * camera->GetNear() * 2.0f * tanAlpha;
@@ -319,7 +354,9 @@ void CursorPosCallback(GLFWwindow* window, double currMouseX, double currMouseY)
         // Move the camera up / down / left / right: AL follows the mouse.
         // Pixels are converted to world units at the distance of AL (the origin) from the camera
         float distance = glm::max(1.0f, glm::dot(-camera->GetPosition(), camera->GetOrientation()));
-        float unitsPerPixel = 2.0f * distance * std::tan(glm::radians(camera->GetFov()) * 0.5f) / (float) ctx->height;
+        float unitsPerPixel = camera->IsOrthographic()
+            ? camera->GetOrthoHeight() / (float) ctx->height
+            : 2.0f * distance * std::tan(glm::radians(camera->GetFov()) * 0.5f) / (float) ctx->height;
         camera->MoveSideways((float) -dx * unitsPerPixel, (float) dy * unitsPerPixel);
     }
 }

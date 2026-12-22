@@ -16,10 +16,19 @@ struct Part
     int parent = -1;                       // index in ALRig::parts, -1 for the root (pelvis)
     glm::vec3 pivot = glm::vec3(0.0f);     // joint pivot in AL's model space (0,0,0 for rigid parts)
     glm::vec3 center = glm::vec3(0.0f);    // center of the mesh's bounding box (model space)
+    glm::vec3 tip = glm::vec3(0.0f);       // the mesh vertex that is the farthest from the pivot (used for the arm limits)
     bool movable = false;                  // true for the 10 joints (neck, shoulders, elbows, wrists, hips, knees)
     glm::mat4 R_local = glm::mat4(1.0f);   // rotation around the pivot
     glm::mat4 M_picking = glm::mat4(1.0f); // translation/rotation done by the mouse in Picking Mode (identity by default)
     glm::mat4 M_global = glm::mat4(1.0f);  // computed every frame
+    glm::vec3 angles = glm::vec3(0.0f);    // total degrees rotated by the keys around X, Y, Z (for the rotation limits)
+};
+
+// A solid ellipsoid that the arms can't enter (rotation limits)
+struct Obstacle
+{
+    glm::vec3 center;
+    glm::vec3 radii;
 };
 
 class ALRig
@@ -32,6 +41,8 @@ class ALRig
         int selected = -1;                 // index of the selected joint part, -1 = none
         float stepAngle = 10.0f;           // degrees
         bool worldAxes = false;            // false = local axes, true = world axes
+        bool limitsOn = false;             // bonus: rotation limits
+        std::vector<Obstacle> obstacles;   // torso, head and pelvis, built from the meshes in Load()
     public:
         // Loads every .ply of the folder and builds the hierarchy from the Rig Table
         void Load(const std::string& folder);
@@ -56,6 +67,10 @@ class ALRig
         void TranslatePicked(int index, const glm::vec3& worldDelta);
         // Rotation around the part's current center, around worldAxis
         void RotatePicked(int index, const glm::vec3& worldAxis, float angleDeg);
+
+        // Bonus: dynamic limits of an arm (side 0 = left, 1 = right), evaluated on the real pose (M_global must be up to date).
+        // 0 = a valid pose, a bigger value is a worse pose: the arm enters the body / the head, or a joint is over its limit
+        float ArmLimitsCost(int side) const;
 
         void ResetPicking();               // M_picking = identity for all the parts: they return to their places
 
