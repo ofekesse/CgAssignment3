@@ -1,7 +1,12 @@
 #include <ALRig.h>
 
+#define GLM_ENABLE_EXPERIMENTAL
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtx/euler_angles.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -53,6 +58,31 @@ namespace
         { "shoe4L",    "shoe1L",   { 0, 0, 0 }, false },
         { "shoe4R",    "shoe1R",   { 0, 0, 0 }, false },
     };
+
+    // Rotation limits (bonus), in degrees, for the total rotation around the joint's X, Y, Z.
+    // Mirrored joints (R side) flip the sign of the Z range (see LimitsFor).
+    // The arms don't use these ranges: they have dynamic limits (ALRig::ArmLimitsCost).
+    struct Limits { glm::vec3 min, max; };
+
+    Limits LimitsFor(const std::string& name)
+    {
+        bool right = name.back() == 'R';
+        Limits l;
+        if (name == "face")        l = { { -40, -70, -30 }, { 40, 70, 30 } };
+        else if (name.compare(0, 5, "upleg") == 0)
+                                   l = { { -120, -45, -20 }, { 30, 45, 45 } };
+        else if (name.compare(0, 6, "lowleg") == 0)
+                                   l = { { 0, 0, 0 }, { 130, 0, 0 } };            // knee bends backward only
+        else                       l = { { -180, -180, -180 }, { 180, 180, 180 } };
+        if (right && name.compare(0, 5, "upleg") == 0)
+        {
+            // Z: outward is negative for the right side
+            float zmin = l.min.z, zmax = l.max.z;
+            l.min.z = -zmax;
+            l.max.z = -zmin;
+        }
+        return l;
+    }
 }
 
 void ALRig::Load(const std::string& folder)
@@ -86,9 +116,40 @@ void ALRig::Load(const std::string& folder)
                 hi = glm::max(hi, pos);
             }
             p.center = (lo + hi) * 0.5f;
+
+            float farthest = -1.0f;
+            for (size_t i = 0; i + 2 < v.size(); i += Mesh::FloatsPerVertex)
+            {
+                glm::vec3 pos(v[i], v[i + 1], v[i + 2]);
+                if (glm::distance(pos, e.pivot) > farthest)
+                {
+                    farthest = glm::distance(pos, e.pivot);
+                    p.tip = pos;
+                }
+            }
         }
         parts.push_back(p);
     }
+    // Solids that the arms can't enter: ellipsoids from the bounding boxes of the torso (the coat without its shoulder pads),
+    // the head and the pelvis
+    auto ellipsoidOf = [this](const char* name, float halfWidthX)
+    {
+        const Part& p = parts[Find(name)];
+        glm::vec3 lo(1e30f), hi(-1e30f);
+        const std::vector<float>& v = p.mesh->GetVertices();
+        for (size_t i = 0; i + 2 < v.size(); i += Mesh::FloatsPerVertex)
+        {
+            lo = glm::min(lo, glm::vec3(v[i], v[i + 1], v[i + 2]));
+            hi = glm::max(hi, glm::vec3(v[i], v[i + 1], v[i + 2]));
+        }
+        Obstacle o{ (lo + hi) * 0.5f, (hi - lo) * 0.5f };
+        if (halfWidthX > 0.0f) o.radii.x = halfWidthX;
+        return o;
+    };
+    obstacles.push_back(ellipsoidOf("coat", 1.0f));
+    obstacles.push_back(ellipsoidOf("face", 0.0f));
+    obstacles.push_back(ellipsoidOf("pelvis", 0.0f));
+
     for (auto& m : meshes)
         if (Find(m->GetName()) < 0)
             std::cout << "Warning: mesh '" << m->GetName() << "' is not in the Rig Table, it will not be drawn" << std::endl;
@@ -148,6 +209,54 @@ void ALRig::RotateSelected(int axis, float signedAngle)
     if (selected < 0) return;
     Part& p = parts[selected];
 
+    // Rotation limits: a step that would pass the limit of the joint is ignored
+    const std::string& jointName = p.mesh->GetName();
+    bool isArm = jointName.compare(0, 5, "uparm") == 0 || jointName.compare(0, 6, "lowarm") == 0 || jointName.compare(0, 4, "hand") == 0;
+    if (limitsOn && isArm)
+    {
+        // Dynamic limits: try the step on the real pose, and undo it if it makes the pose worse
+        int side = (jointName.back() == 'R') ? 1 : 0;
+        glm::mat4 oldRotation = p.R_local;
+        UpdateGlobals();
+        float oldCost = ArmLimitsCost(side);
+
+        glm::vec3 axisVec(0.0f);
+        axisVec[axis] = 1.0f;
+        glm::mat4 step = glm::rotate(glm::mat4(1.0f), glm::radians(signedAngle), axisVec);
+        if (!worldAxes)
+        {
+            p.R_local = p.R_local * step;
+        }
+        else
+        {
+            glm::mat4 Rp = (p.parent >= 0) ? glm::mat4(glm::mat3(parts[p.parent].M_global)) : glm::mat4(1.0f);
+            p.R_local = glm::inverse(Rp) * step * Rp * p.R_local;
+        }
+        UpdateGlobals();
+        float newCost = ArmLimitsCost(side);
+
+        // A valid pose is always accepted. An invalid pose is accepted only if it is better than the previous one
+        // (so a pose that was reached with the limits off never traps the arm)
+        if (newCost > 1e-3f && newCost >= oldCost - 1e-4f)
+        {
+            p.R_local = oldRotation;
+            UpdateGlobals();
+            std::cout << "Rotation limit reached for " << jointName << std::endl;
+        }
+        return;
+    }
+    if (limitsOn)
+    {
+        Limits l = LimitsFor(p.mesh->GetName());
+        float next = p.angles[axis] + signedAngle;
+        if (next < l.min[axis] - 1e-3f || next > l.max[axis] + 1e-3f)
+        {
+            std::cout << "Rotation limit reached for " << p.mesh->GetName() << std::endl;
+            return;
+        }
+    }
+    p.angles[axis] += signedAngle;
+
     glm::vec3 axisVec(0.0f);
     axisVec[axis] = 1.0f; // axis = 0 X, 1 Y or 2 Z
     glm::mat4 step = glm::rotate(glm::mat4(1.0f), glm::radians(signedAngle), axisVec);
@@ -165,6 +274,68 @@ void ALRig::RotateSelected(int axis, float signedAngle)
         glm::mat4 Rp = (p.parent >= 0) ? glm::mat4(glm::mat3(parts[p.parent].M_global)) : glm::mat4(1.0f);
         p.R_local = glm::inverse(Rp) * step * Rp * p.R_local;
     }
+}
+
+float ALRig::ArmLimitsCost(int side) const
+{
+    const char* suffix = side == 0 ? "L" : "R";
+    const Part& upper = parts[Find(std::string("uparm") + suffix)];
+    const Part& lower = parts[Find(std::string("lowarm") + suffix)];
+    const Part& hand = parts[Find(std::string("hand") + suffix)];
+
+    float cost = 0.0f;
+    auto overshoot = [](float x, float lo, float hi) { return std::max(0.0f, std::max(lo - x, x - hi)); };
+
+    // 1. The arm doesn't enter the torso, the head or the pelvis.
+    // Points along the arm, with the thickness of the arm around each point (added to the radii of the solids)
+    struct Sample { glm::vec3 position; float thickness; };
+    Sample samples[] = {
+        { glm::vec3(upper.M_global * glm::vec4((upper.pivot + lower.pivot) * 0.5f, 1.0f)), 0.30f },   // middle of the upper arm
+        { glm::vec3(lower.M_global * glm::vec4(lower.pivot, 1.0f)), 0.28f },                           // elbow
+        { glm::vec3(lower.M_global * glm::vec4((lower.pivot + hand.pivot) * 0.5f, 1.0f)), 0.28f },     // middle of the forearm
+        { glm::vec3(hand.M_global * glm::vec4(hand.pivot, 1.0f)), 0.22f },                             // wrist
+        { glm::vec3(hand.M_global * glm::vec4(hand.center, 1.0f)), 0.32f },                            // hand
+        { glm::vec3(hand.M_global * glm::vec4(hand.tip, 1.0f)), 0.15f },                               // fingertips
+    };
+    float penetration = 0.0f;
+    for (const Obstacle& o : obstacles)
+    {
+        for (const Sample& sample : samples)
+        {
+            float d = glm::length((sample.position - o.center) / (o.radii + glm::vec3(sample.thickness)));
+            penetration = std::max(penetration, 1.0f - d);   // > 0 when the point is inside the solid
+        }
+    }
+    cost += penetration * 100.0f;
+
+    // 2. Shoulder: twist around the arm's own axis is limited, and the arm can't swing too far backward.
+    // The rotation is split into a swing and a twist around the arm axis (a: shoulder -> elbow)
+    {
+        glm::vec3 a = glm::normalize(lower.pivot - upper.pivot);
+        glm::quat q = glm::quat_cast(glm::mat3(upper.R_local));
+        float twist = glm::degrees(2.0f * std::atan2(glm::dot(glm::vec3(q.x, q.y, q.z), a), q.w));
+        if (twist > 180.0f) twist -= 360.0f;
+        if (twist < -180.0f) twist += 360.0f;
+        cost += overshoot(twist, -90.0f, 90.0f);
+
+        glm::vec3 d = glm::mat3(upper.R_local) * a;    // where the upper arm points, in the torso's space
+        float backward = glm::degrees(std::asin(glm::clamp(-d.z, -1.0f, 1.0f)));  // positive = behind the body
+        cost += overshoot(backward, -180.0f, 53.0f);
+    }
+
+    // 3. Elbow and wrist: the angles are taken from the real rotation (R = Rx * Ry * Rz), not from the sum of the key steps
+    auto euler = [](const glm::mat4& R, float& x, float& y, float& z)
+    {
+        glm::extractEulerAngleXYZ(R, x, y, z);
+        x = glm::degrees(x); y = glm::degrees(y); z = glm::degrees(z);
+    };
+    float x, y, z;
+    euler(lower.R_local, x, y, z);   // the elbow bends only forward
+    cost += overshoot(x, -150.0f, 0.0f) + overshoot(y, -60.0f, 60.0f) + overshoot(z, -5.0f, 5.0f);
+    euler(hand.R_local, x, y, z);
+    cost += overshoot(x, -70.0f, 70.0f) + overshoot(y, -45.0f, 45.0f) + overshoot(z, -40.0f, 40.0f);
+
+    return cost;
 }
 
 void ALRig::TranslatePicked(int index, const glm::vec3& worldDelta)
@@ -200,5 +371,6 @@ void ALRig::Reset()
     {
         p.R_local = glm::mat4(1.0f);
         p.M_picking = glm::mat4(1.0f);
+        p.angles = glm::vec3(0.0f);
     }
 }

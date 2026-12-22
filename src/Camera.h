@@ -33,6 +33,7 @@ class Camera
         float m_Far = 100.0f;
         int m_Width;
         int m_Height;
+        bool m_Orthographic = false;
 
         // Orthographic Projection parameters
         float m_Left = -1.0f;
@@ -63,14 +64,20 @@ class Camera
         // Update Projection matrix for Perspective mode
         void SetPerspective(float fovDegrees, float nearPlane, float farPlane);
 
-        // Update Projection matrix for Orthographic mode
-        void SetOrthographic(float nearPlane, float farPlane);
+        // Update Projection matrix for Orthographic mode. The box shows the same area as the perspective
+        // view at distance orthoDistance, so AL has a similar size when switching between the projections
+        void SetOrthographic(float nearPlane, float farPlane, float orthoDistance = 10.0f);
+
+        // Perspective <-> Orthographic
+        void ToggleProjection();
 
         // Handle camera inputs (the window user pointer must be an AppContext, see Context.h)
         void EnableInputs(GLFWwindow* window);
 
         inline glm::vec3 GetPosition() const { return m_Position; }
         inline glm::vec3 GetOrientation() const { return m_Orientation; }
+        inline bool IsOrthographic() const { return m_Orthographic; }
+        inline float GetOrthoHeight() const { return m_Top - m_Bottom; }  // visible height in orthographic mode
         inline float GetFov() const { return m_Fov; }
         inline float GetNear() const { return m_Near; }
         inline float GetFar() const { return m_Far; }
