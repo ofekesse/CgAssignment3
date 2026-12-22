@@ -12,9 +12,11 @@
 #include <Texture.h>
 #include <Camera.h>
 #include <Mesh.h>
+#include <ALRig.h>
 
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -35,24 +37,6 @@ const std::string meshesFolder = "res/meshes/parts";
 
 /* Initial camera position: AL is about 6 units tall, stands with Y up and faces +Z */
 const glm::vec3 cameraPosition = glm::vec3(0.0f, -0.35f, 10.0f);
-
-/* Draw the edges of the meshes' triangles in black on top of the meshes (wireframe), to make their shapes visible */
-const bool meshesWireframe = true;
-
-/* Shape vertices coordinates with positions, colors, and corrected texCoords */
-float vertices[] = {
-    // positions            // colors            // texCoords
-    -0.5f, -0.5f,  0.5f,    1.0f, 0.0f, 0.0f,    0.0f, 0.0f,  // Bottom-left
-     0.5f, -0.5f,  0.5f,    0.0f, 1.0f, 0.0f,    1.0f, 0.0f,  // Bottom-right
-     0.5f,  0.5f,  0.5f,    0.0f, 0.0f, 1.0f,    1.0f, 1.0f,  // Top-right
-    -0.5f,  0.5f,  0.5f,    1.0f, 1.0f, 0.0f,    0.0f, 1.0f,  // Top-left
-};
-
-/* Indices for vertices order */
-unsigned int indices[] = {
-    0, 1, 2, 
-    2, 3, 0
-};
 
 int main(int argc, char* argv[])
 {
@@ -96,26 +80,17 @@ int main(int argc, char* argv[])
 
     /* Set scope so that on widow close the destructors will be called automatically */
     {
-        /* Blend to fix images with transperancy */
-        GLCall(glEnable(GL_BLEND));
-        GLCall(glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
-
-        /* Generate VAO, VBO, EBO and bind them */
-        VertexArray va;
-        VertexBuffer vb(vertices, sizeof(vertices));
-        IndexBuffer ib(indices, sizeof(indices));
-
-        VertexBufferLayout layout;
-        layout.Push<float>(3);  // positions
-        layout.Push<float>(3);  // colors
-        layout.Push<float>(2);  // texCoords
-        va.AddBuffer(vb, layout);
-
-        /* Load all the meshes from the meshes folder (each mesh has its own VAO, VBO and EBO) */
-        std::vector<std::unique_ptr<Mesh>> meshes;
-        if (!meshesFolder.empty())
+        /* Load AL's parts (each mesh has its own VAO, VBO and EBO) and build the rig: hierarchy + pivots */
+        ALRig rig;
+        try
         {
-            meshes = Mesh::LoadFolder(meshesFolder);
+            rig.Load(meshesFolder);
+        }
+        catch (const std::exception& e)
+        {
+            std::cout << "Error: " << e.what() << std::endl;
+            glfwTerminate();
+            return -1;
         }
 
         /* Create texture */
@@ -126,10 +101,7 @@ int main(int argc, char* argv[])
         Shader shader("res/shaders/basic.shader");
         shader.Bind();
 
-        /* Unbind all to prevent accidentally modifying them */
-        va.Unbind();
-        vb.Unbind();
-        ib.Unbind();
+        /* Unbind to prevent accidentally modifying it */
         shader.Unbind();
 
         /* Enables the Depth Buffer */
@@ -150,55 +122,16 @@ int main(int argc, char* argv[])
             /* Render here */
             GLCall(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
 
-            /* Initialize uniform color */
-            glm::vec4 color = glm::vec4(1.0, 1.0f, 1.0f, 1.0f);
-
-             /* Initialize the model Translate, Rotate and Scale matrices */
-            glm::mat4 trans = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -1.0f));
-            glm::mat4 rot = glm::rotate(glm::mat4(1.0f), 0.0f, glm::vec3(1.0f));
-            glm::mat4 scl = glm::scale(glm::mat4(1.0f), glm::vec3(1.0f));
-
-            /* Initialize the MVP matrices */ 
-            glm::mat4 model = trans * rot * scl;
+            /* View and Projection matrices */
             glm::mat4 view = camera.GetViewMatrix();
             glm::mat4 proj = camera.GetProjectionMatrix();
-            glm::mat4 mvp = proj * view * model;
 
-            /* Update shaders paramters and draw to the screen */
+            /* Model matrix of every part: parents are computed before their children */
+            rig.UpdateGlobals();
+
+            /* Draw all the parts with their wireframes (AL's parts are already in place: no initial translation or scale) */
             shader.Bind();
-            shader.SetUniform4f("u_Color", color);
-            shader.SetUniformMat4f("u_MVP", mvp);
-            shader.SetUniform1i("u_Texture", 0);
-
-            if (meshes.empty())
-            {
-                /* Draw the default shape */
-                va.Bind();
-                ib.Bind();
-                GLCall(glDrawElements(GL_TRIANGLES, ib.GetCount(), GL_UNSIGNED_INT, nullptr));
-            }
-            else
-            {
-                /* AL's parts are already in their correct positions: no initial translation or scale */
-                shader.SetUniformMat4f("u_MVP", proj * view);
-
-                /* The wireframe color (u_Color is multiplied by the mesh colors, so black is the only color that fits all the meshes) */
-                glm::vec4 wireframeColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-
-                for (const std::unique_ptr<Mesh>& mesh : meshes)
-                {
-                    /* Draw the mesh with its own colors */
-                    shader.SetUniform4f("u_Color", color);
-                    mesh->Draw();
-
-                    /* Draw the wireframe of the mesh on top of it (uses the same u_MVP, so it stays on the mesh) */
-                    if (meshesWireframe)
-                    {
-                        shader.SetUniform4f("u_Color", wireframeColor);
-                        mesh->DrawWireframe();
-                    }
-                }
-            }
+            rig.Draw(shader, view, proj);
 
             /* Swap front and back buffers */
             glfwSwapBuffers(window);
