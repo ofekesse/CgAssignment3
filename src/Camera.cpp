@@ -145,7 +145,17 @@ void KeyCallback(GLFWwindow* window, int key, int scanCode, int action, int mods
         case GLFW_KEY_R:  // back to the state of the first load
             rig.Reset();
             ctx->camera->Reset();
+            ctx->pickedIndex = -1;
             std::cout << "Reset" << std::endl;
+            break;
+        case GLFW_KEY_P:  // Picking Mode on / off
+            ctx->pickingMode = !ctx->pickingMode;
+            ctx->pickedIndex = -1;
+            if (!ctx->pickingMode)
+            {
+                rig.ResetPicking();  // the picked parts return to their places
+            }
+            std::cout << "Picking Mode: " << (ctx->pickingMode ? "ON" : "OFF") << std::endl;
             break;
         default:
             break;
@@ -156,6 +166,62 @@ namespace
 {
     const float kRotateSpeed = 0.4f;   // degrees of rotation per pixel of mouse movement
     const float kScrollStep = 0.5f;    // distance of camera movement per scroll step
+
+    // World units that one pixel covers in the camera plane of the picked point, from its Z-buffer value (depth in [0,1]):
+    //   z = far + depth * (near - far)
+    //   x_new = (dx * far) / (width * z) * near * 2 * tan(alpha)       (alpha = half of the field of view)
+    //   y_new = (dy * far) / (height * z) * near * 2 * tan(alpha)
+    float WorldUnitsPerPixel(const AppContext* ctx)
+    {
+        const Camera* camera = ctx->camera;
+        float z = camera->GetFar() + ctx->pickedDepth * (camera->GetNear() - camera->GetFar());
+        float tanAlpha = std::tan(glm::radians(camera->GetFov()) * 0.5f);
+        return (camera->GetFar() / ((float) ctx->height * z)) * camera->GetNear() * 2.0f * tanAlpha;
+    }
+
+    // Color picking pass: draws every part with its ID color in the back buffer and reads the color and the depth
+    // under the cursor. The buffers are not swapped, so this pass is never visible.
+    void PickPart(GLFWwindow* window, AppContext* ctx)
+    {
+        // Cursor position in pixels of the framebuffer (it can differ from the window size), Y from the bottom
+        double cursorX, cursorY;
+        glfwGetCursorPos(window, &cursorX, &cursorY);
+        int fbWidth, fbHeight, winWidth, winHeight;
+        glfwGetFramebufferSize(window, &fbWidth, &fbHeight);
+        glfwGetWindowSize(window, &winWidth, &winHeight);
+        int pixelX = (int) (cursorX * fbWidth / winWidth);
+        int pixelY = fbHeight - 1 - (int) (cursorY * fbHeight / winHeight);
+
+        ctx->rig->UpdateGlobals();
+
+        // Clear with black: it is not the ID of any part (the IDs are index + 1)
+        GLCall(glClearColor(0.0f, 0.0f, 0.0f, 1.0f));
+        GLCall(glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+
+        ctx->shader->Bind();
+        ctx->rig->DrawPicking(*ctx->shader, ctx->camera->GetViewMatrix(), ctx->camera->GetProjectionMatrix());
+
+        GLCall(glFinish());
+        GLCall(glPixelStorei(GL_PACK_ALIGNMENT, 1));
+        GLCall(glReadBuffer(GL_BACK));
+
+        unsigned char pixel[4] = { 0, 0, 0, 0 };
+        float depth = 1.0f;
+        GLCall(glReadPixels(pixelX, pixelY, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel));
+        GLCall(glReadPixels(pixelX, pixelY, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, &depth));
+
+        int shapeID = (int) (pixel[0] | (pixel[1] << 8) | (pixel[2] << 16)) - 1;  // -1 = background
+        if (shapeID >= (int) ctx->rig->parts.size())
+        {
+            shapeID = -1;
+        }
+        ctx->pickedIndex = shapeID;
+        ctx->pickedDepth = depth;
+        if (shapeID >= 0)
+        {
+            std::cout << "Picked: " << ctx->rig->parts[shapeID].mesh->GetName() << std::endl;
+        }
+    }
 }
 
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
@@ -168,6 +234,27 @@ void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 
     // Remember where the drag starts, so the first movement doesn't jump
     glfwGetCursorPos(window, &ctx->lastX, &ctx->lastY);
+
+    if (action == GLFW_PRESS)
+    {
+        if (ctx->pickingMode && (button == GLFW_MOUSE_BUTTON_LEFT || button == GLFW_MOUSE_BUTTON_RIGHT))
+        {
+            // pickedIndex is -1 when the background is pressed: AL / the camera are moved as usual
+            PickPart(window, ctx);
+        }
+        else
+        {
+            ctx->pickedIndex = -1;
+        }
+    }
+    else if (action == GLFW_RELEASE)
+    {
+        if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS &&
+            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) != GLFW_PRESS)
+        {
+            ctx->pickedIndex = -1;
+        }
+    }
 }
 
 void CursorPosCallback(GLFWwindow* window, double currMouseX, double currMouseY)
@@ -185,12 +272,49 @@ void CursorPosCallback(GLFWwindow* window, double currMouseX, double currMouseY)
 
     Camera* camera = ctx->camera;
 
-    if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
+    bool left = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    bool right = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+
+    if (ctx->pickingMode && ctx->pickedIndex >= 0 && (left || right))
+    {
+        // A part is picked: only it (and its children) change, the camera and the rest of AL stay
+        ALRig* rig = ctx->rig;
+        rig->UpdateGlobals();
+
+        // View space -> world space (the rotation part of the View Matrix, inverted)
+        glm::mat3 viewToWorld = glm::inverse(glm::mat3(camera->GetViewMatrix()));
+
+        if (right)
+        {
+            // Translate in the camera plane, so the part stays under the mouse (Z-Buffer formula)
+            float unitsPerPixel = WorldUnitsPerPixel(ctx);
+            glm::vec3 viewDelta((float) dx * unitsPerPixel, (float) -dy * unitsPerPixel, 0.0f);
+            rig->TranslatePicked(ctx->pickedIndex, viewToWorld * viewDelta);
+        }
+        else
+        {
+            // Rotate according to the current view: horizontal movement around the view's Y axis, vertical around its X axis
+            glm::vec3 axisY = viewToWorld * glm::vec3(0.0f, 1.0f, 0.0f);
+            glm::vec3 axisX = viewToWorld * glm::vec3(1.0f, 0.0f, 0.0f);
+            if (dx != 0.0)
+            {
+                rig->RotatePicked(ctx->pickedIndex, axisY, (float) dx * kRotateSpeed);
+            }
+            if (dy != 0.0)
+            {
+                rig->UpdateGlobals();
+                rig->RotatePicked(ctx->pickedIndex, axisX, (float) dy * kRotateSpeed);
+            }
+        }
+        return;
+    }
+
+    if (left)
     {
         // Left to right -> rotate AL around the global Y axis, up to down -> around the global X axis
         camera->RotateModel((float) dx * kRotateSpeed, (float) dy * kRotateSpeed);
     }
-    else if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS)
+    else if (right)
     {
         // Move the camera up / down / left / right: AL follows the mouse.
         // Pixels are converted to world units at the distance of AL (the origin) from the camera

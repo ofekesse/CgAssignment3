@@ -27,10 +27,17 @@ in vec2 v_TexCoord;
 
 uniform vec4 u_Color;
 uniform sampler2D u_Texture;
+uniform int u_PickingMode;  // 1 = Picking Mode: the color comes only from u_Color (the part's ID color)
 
 void main()
 {
-	vec4 texColor = texture(u_Texture, v_TexCoord) * u_Color;
-	// gl_FragColor = texColor * v_Color;  // Deprecated
-	FragColor = texColor * v_Color;
+	if (u_PickingMode == 1)
+	{
+		FragColor = u_Color;
+	}
+	else
+	{
+		vec4 texColor = texture(u_Texture, v_TexCoord) * u_Color;
+		FragColor = texColor * v_Color;
+	}
 }
