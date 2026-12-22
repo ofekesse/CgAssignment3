@@ -72,6 +72,8 @@ class Camera
         inline glm::vec3 GetPosition() const { return m_Position; }
         inline glm::vec3 GetOrientation() const { return m_Orientation; }
         inline float GetFov() const { return m_Fov; }
+        inline float GetNear() const { return m_Near; }
+        inline float GetFar() const { return m_Far; }
         inline glm::mat4 GetViewMatrix() const { return m_View; }
         inline glm::mat4 GetProjectionMatrix() const { return m_Projection; }
     private:

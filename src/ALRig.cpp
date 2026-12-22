@@ -74,6 +74,19 @@ void ALRig::Load(const std::string& folder)
         p.pivot = e.pivot;
         p.movable = e.movable;
 
+        // Center of the mesh's bounding box (used as the center of rotation in Picking Mode)
+        const std::vector<float>& v = mesh->GetVertices();
+        if (!v.empty())
+        {
+            glm::vec3 lo(1e30f), hi(-1e30f);
+            for (size_t i = 0; i + 2 < v.size(); i += Mesh::FloatsPerVertex)
+            {
+                glm::vec3 pos(v[i], v[i + 1], v[i + 2]);
+                lo = glm::min(lo, pos);
+                hi = glm::max(hi, pos);
+            }
+            p.center = (lo + hi) * 0.5f;
+        }
         parts.push_back(p);
     }
     for (auto& m : meshes)
@@ -103,6 +116,7 @@ void ALRig::Draw(Shader& shader, const glm::mat4& view, const glm::mat4& proj) c
     glm::vec4 white(1.0f, 1.0f, 1.0f, 1.0f);
     glm::vec4 black(0.0f, 0.0f, 0.0f, 1.0f);
     shader.SetUniform1i("u_Texture", 0);  // the meshes have no texture: the bound white texture is used
+    shader.SetUniform1i("u_PickingMode", 0);
     for (const Part& p : parts)
     {
         // Same u_MVP for the faces and for the wireframe, so the wireframe stays on its part
@@ -113,6 +127,20 @@ void ALRig::Draw(Shader& shader, const glm::mat4& view, const glm::mat4& proj) c
         shader.SetUniform4f("u_Color", black);
         p.mesh->DrawWireframe();
     }
+}
+
+void ALRig::DrawPicking(Shader& shader, const glm::mat4& view, const glm::mat4& proj) const
+{
+    shader.SetUniform1i("u_PickingMode", 1);
+    for (size_t i = 0; i < parts.size(); i++)
+    {
+        unsigned int id = (unsigned int) i + 1;  // 0 (black) is the background
+        glm::vec4 color((id & 0xFF) / 255.0f, ((id >> 8) & 0xFF) / 255.0f, ((id >> 16) & 0xFF) / 255.0f, 1.0f);
+        shader.SetUniform4f("u_Color", color);
+        shader.SetUniformMat4f("u_MVP", proj * view * parts[i].M_global);
+        parts[i].mesh->Draw();
+    }
+    shader.SetUniform1i("u_PickingMode", 0);
 }
 
 void ALRig::RotateSelected(int axis, float signedAngle)
@@ -139,8 +167,38 @@ void ALRig::RotateSelected(int axis, float signedAngle)
     }
 }
 
+void ALRig::TranslatePicked(int index, const glm::vec3& worldDelta)
+{
+    Part& p = parts[index];
+    glm::mat4 Gp = (p.parent >= 0) ? parts[p.parent].M_global : glm::mat4(1.0f);
+    // Express the world displacement in the parent's coordinate system
+    glm::vec3 d = glm::inverse(glm::mat3(Gp)) * worldDelta;
+    p.M_picking = glm::translate(glm::mat4(1.0f), d) * p.M_picking;
+}
+
+void ALRig::RotatePicked(int index, const glm::vec3& worldAxis, float angleDeg)
+{
+    Part& p = parts[index];
+    glm::mat4 Gp = (p.parent >= 0) ? parts[p.parent].M_global : glm::mat4(1.0f);
+    // The part's current center in world space
+    glm::vec3 c = glm::vec3(p.M_global * glm::vec4(p.center, 1.0f));
+    glm::mat4 W = glm::translate(glm::mat4(1.0f), c)
+                * glm::rotate(glm::mat4(1.0f), glm::radians(angleDeg), glm::normalize(worldAxis))
+                * glm::translate(glm::mat4(1.0f), -c);
+    // M_global' = W * M_global  <=>  M_picking' = Gp^-1 * W * Gp * M_picking
+    p.M_picking = glm::inverse(Gp) * W * Gp * p.M_picking;
+}
+
+void ALRig::ResetPicking()
+{
+    for (Part& p : parts) p.M_picking = glm::mat4(1.0f);
+}
+
 void ALRig::Reset()
 {
     for (Part& p : parts)
+    {
         p.R_local = glm::mat4(1.0f);
+        p.M_picking = glm::mat4(1.0f);
+    }
 }
