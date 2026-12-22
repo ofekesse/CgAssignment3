@@ -114,3 +114,33 @@ void ALRig::Draw(Shader& shader, const glm::mat4& view, const glm::mat4& proj) c
         p.mesh->DrawWireframe();
     }
 }
+
+void ALRig::RotateSelected(int axis, float signedAngle)
+{
+    if (selected < 0) return;
+    Part& p = parts[selected];
+
+    glm::vec3 axisVec(0.0f);
+    axisVec[axis] = 1.0f; // axis = 0 X, 1 Y or 2 Z
+    glm::mat4 step = glm::rotate(glm::mat4(1.0f), glm::radians(signedAngle), axisVec);
+
+    if (!worldAxes)
+    {
+        // Local axes: R_local = R_local * R_step
+        p.R_local = p.R_local * step;
+    }
+    else
+    {
+        // World axes: express the world axis in the joint's coordinate system
+        // R_local = R_parent^-1 * R_step * R_parent * R_local, where R_parent is the rotation part of the parent's global matrix
+        // (M_global is up to date from the last frame)
+        glm::mat4 Rp = (p.parent >= 0) ? glm::mat4(glm::mat3(parts[p.parent].M_global)) : glm::mat4(1.0f);
+        p.R_local = glm::inverse(Rp) * step * Rp * p.R_local;
+    }
+}
+
+void ALRig::Reset()
+{
+    for (Part& p : parts)
+        p.R_local = glm::mat4(1.0f);
+}

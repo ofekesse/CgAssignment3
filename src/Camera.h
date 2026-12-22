@@ -22,6 +22,7 @@ class Camera
 
         // View matrix paramters
         glm::vec3 m_Position = glm::vec3(0.0f, 0.0f, 0.0f);
+        glm::vec3 m_InitialPosition = glm::vec3(0.0f, 0.0f, 0.0f);
         glm::vec3 m_Orientation = glm::vec3(0.0f, 0.0f, -1.0f);
         glm::vec3 m_Up = glm::vec3(0.0f, 1.0f, 0.0f);
 
@@ -47,8 +48,11 @@ class Camera
         Camera(int width, int height)
             : m_Width(width), m_Height(height) {};
 
-        // Place the camera (it keeps looking towards -Z)
+        // Place the camera (it keeps looking towards -Z). The first position is the one that Reset() returns to
         void SetPosition(const glm::vec3& position);
+
+        // Back to the position of the first load
+        void Reset();
 
         // Update Projection matrix for Perspective mode
         void SetPerspective(float fovDegrees, float nearPlane, float farPlane);
@@ -56,7 +60,7 @@ class Camera
         // Update Projection matrix for Orthographic mode
         void SetOrthographic(float nearPlane, float farPlane);
 
-        // Handle camera inputs
+        // Handle camera inputs (the window user pointer must be an AppContext, see Context.h)
         void EnableInputs(GLFWwindow* window);
 
         inline glm::mat4 GetViewMatrix() const { return m_View; }

@@ -26,6 +26,11 @@ class ALRig
     public:
         std::vector<std::unique_ptr<Mesh>> meshes;
         std::vector<Part> parts;           // parents always come before their children
+
+        // Keyboard state
+        int selected = -1;                 // index of the selected joint part, -1 = none
+        float stepAngle = 10.0f;           // degrees
+        bool worldAxes = false;            // false = local axes, true = world axes
     public:
         // Loads every .ply of the folder and builds the hierarchy from the Rig Table
         void Load(const std::string& folder);
@@ -38,4 +43,10 @@ class ALRig
 
         // Draws all the parts: faces, and their edges on top. Globals must be up to date.
         void Draw(Shader& shader, const glm::mat4& view, const glm::mat4& proj) const;
+
+        // Rotates the selected joint around axis (0 = X, 1 = Y, 2 = Z) by signedAngle degrees
+        void RotateSelected(int axis, float signedAngle);
+
+        // Back to the first load: no joint rotations
+        void Reset();
 };

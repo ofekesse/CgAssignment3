@@ -13,6 +13,7 @@
 #include <Camera.h>
 #include <Mesh.h>
 #include <ALRig.h>
+#include <Context.h>
 
 #include <iostream>
 #include <memory>
@@ -111,6 +112,12 @@ int main(int argc, char* argv[])
         Camera camera(width, height);
         camera.SetPosition(cameraPosition);
         camera.SetPerspective(FOVdegree, nearPlane, farPlane);
+
+        /* The callbacks get everything they need through the Window User Pointer (instead of only the camera) */
+        AppContext context;
+        context.camera = &camera;
+        context.rig = &rig;
+        glfwSetWindowUserPointer(window, &context);
         camera.EnableInputs(window);
 
         /* Loop until the user closes the window */
