@@ -121,7 +121,7 @@ void ALRig::RotateSelected(int axis, float signedAngle)
     Part& p = parts[selected];
 
     glm::vec3 axisVec(0.0f);
-    axisVec[axis] = 1.0f;
+    axisVec[axis] = 1.0f; // axis = 0 X, 1 Y or 2 Z
     glm::mat4 step = glm::rotate(glm::mat4(1.0f), glm::radians(signedAngle), axisVec);
 
     if (!worldAxes)
