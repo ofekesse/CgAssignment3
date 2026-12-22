@@ -2,18 +2,48 @@
 #include <Context.h>
 
 #include <algorithm>
+#include <cmath>
+
+void Camera::UpdateView()
+{
+    m_View = glm::lookAt(m_Position, m_Position + m_Orientation, m_Up) * m_ModelRotation;
+}
 
 void Camera::SetPosition(const glm::vec3& position)
 {
     m_Position = position;
     m_InitialPosition = position;
-    m_View = glm::lookAt(m_Position, m_Position + m_Orientation, m_Up);
+    UpdateView();
 }
 
 void Camera::Reset()
 {
     m_Position = m_InitialPosition;
-    m_View = glm::lookAt(m_Position, m_Position + m_Orientation, m_Up);
+    m_ModelRotation = glm::mat4(1.0f);
+    UpdateView();
+}
+
+void Camera::RotateModel(float yawDegrees, float pitchDegrees)
+{
+    // The camera never rotates, so the view's axes are the global axes: horizontal movement rotates around Y,
+    // vertical movement around X. The new rotation is applied after the previous ones.
+    m_ModelRotation = glm::rotate(glm::mat4(1.0f), glm::radians(yawDegrees), glm::vec3(0.0f, 1.0f, 0.0f))
+                    * glm::rotate(glm::mat4(1.0f), glm::radians(pitchDegrees), glm::vec3(1.0f, 0.0f, 0.0f))
+                    * m_ModelRotation;
+    UpdateView();
+}
+
+void Camera::MoveSideways(float right, float up)
+{
+    glm::vec3 rightDirection = glm::normalize(glm::cross(m_Orientation, m_Up));
+    m_Position += rightDirection * right + m_Up * up;
+    UpdateView();
+}
+
+void Camera::MoveForward(float distance)
+{
+    m_Position += m_Orientation * distance;
+    UpdateView();
 }
 
 void Camera::SetPerspective(float fovDegrees, float nearPlane, float farPlane)
@@ -24,7 +54,7 @@ void Camera::SetPerspective(float fovDegrees, float nearPlane, float farPlane)
 
     // Reset Projection and View matrices
     m_Projection = glm::perspective(glm::radians(fovDegrees), (float) m_Width / (float) m_Height, nearPlane, farPlane);
-    m_View = glm::lookAt(m_Position, m_Position + m_Orientation, m_Up);
+    UpdateView();
 }
 
 void Camera::SetOrthographic(float nearPlane, float farPlane)
@@ -34,7 +64,7 @@ void Camera::SetOrthographic(float nearPlane, float farPlane)
 
     // Rest Projection and View matrices
     m_Projection = glm::ortho(m_Left, m_Right, m_Bottom, m_Top, nearPlane, farPlane);
-    m_View = glm::lookAt(m_Position, m_Position + m_Orientation, m_Up);
+    UpdateView();
 }
 
 /////////////////////
@@ -122,16 +152,22 @@ void KeyCallback(GLFWwindow* window, int key, int scanCode, int action, int mods
     }
 }
 
+namespace
+{
+    const float kRotateSpeed = 0.4f;   // degrees of rotation per pixel of mouse movement
+    const float kScrollStep = 0.5f;    // distance of camera movement per scroll step
+}
+
 void MouseButtonCallback(GLFWwindow* window, int button, int action, int mods)
 {
-    if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
-    {
-        std::cout << "MOUSE LEFT Click" << std::endl;
+    AppContext* ctx = (AppContext*) glfwGetWindowUserPointer(window);
+    if (!ctx) {
+        std::cout << "Warning: AppContext wasn't set as the Window User Pointer! MouseButtonCallback is skipped" << std::endl;
+        return;
     }
-    else if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS)
-    {
-        std::cout << "MOUSE RIGHT Click" << std::endl;
-    }
+
+    // Remember where the drag starts, so the first movement doesn't jump
+    glfwGetCursorPos(window, &ctx->lastX, &ctx->lastY);
 }
 
 void CursorPosCallback(GLFWwindow* window, double currMouseX, double currMouseY)
@@ -141,20 +177,26 @@ void CursorPosCallback(GLFWwindow* window, double currMouseX, double currMouseY)
         std::cout << "Warning: AppContext wasn't set as the Window User Pointer! CursorPosCallback is skipped" << std::endl;
         return;
     }
-    Camera* camera = ctx->camera;
 
-    camera->m_NewMouseX = camera->m_OldMouseX - currMouseX;
-    camera->m_NewMouseY = camera->m_OldMouseY - currMouseY;
-    camera->m_OldMouseX = currMouseX;
-    camera->m_OldMouseY = currMouseY;
+    double dx = currMouseX - ctx->lastX;
+    double dy = currMouseY - ctx->lastY;   // positive when the mouse moves down
+    ctx->lastX = currMouseX;
+    ctx->lastY = currMouseY;
+
+    Camera* camera = ctx->camera;
 
     if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
     {
-        std::cout << "MOUSE LEFT Motion" << std::endl;
+        // Left to right -> rotate AL around the global Y axis, up to down -> around the global X axis
+        camera->RotateModel((float) dx * kRotateSpeed, (float) dy * kRotateSpeed);
     }
     else if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS)
     {
-        std::cout << "MOUSE RIGHT Motion" << std::endl;
+        // Move the camera up / down / left / right: AL follows the mouse.
+        // Pixels are converted to world units at the distance of AL (the origin) from the camera
+        float distance = glm::max(1.0f, glm::dot(-camera->GetPosition(), camera->GetOrientation()));
+        float unitsPerPixel = 2.0f * distance * std::tan(glm::radians(camera->GetFov()) * 0.5f) / (float) ctx->height;
+        camera->MoveSideways((float) -dx * unitsPerPixel, (float) dy * unitsPerPixel);
     }
 }
 
@@ -166,7 +208,8 @@ void ScrollCallback(GLFWwindow* window, double scrollOffsetX, double scrollOffse
         return;
     }
 
-    std::cout << "SCROLL Motion" << std::endl;
+    // Scroll up -> forward along the view direction (AL gets closer), scroll down -> backward
+    ctx->camera->MoveForward((float) scrollOffsetY * kScrollStep);
 }
 
 void Camera::EnableInputs(GLFWwindow* window)

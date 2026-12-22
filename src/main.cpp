@@ -117,6 +117,8 @@ int main(int argc, char* argv[])
         AppContext context;
         context.camera = &camera;
         context.rig = &rig;
+        context.width = width;
+        context.height = height;
         glfwSetWindowUserPointer(window, &context);
         camera.EnableInputs(window);
 

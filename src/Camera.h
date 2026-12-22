@@ -23,6 +23,7 @@ class Camera
         // View matrix paramters
         glm::vec3 m_Position = glm::vec3(0.0f, 0.0f, 0.0f);
         glm::vec3 m_InitialPosition = glm::vec3(0.0f, 0.0f, 0.0f);
+        glm::mat4 m_ModelRotation = glm::mat4(1.0f);  // rotation of the whole AL around the origin (left mouse button)
         glm::vec3 m_Orientation = glm::vec3(0.0f, 0.0f, -1.0f);
         glm::vec3 m_Up = glm::vec3(0.0f, 1.0f, 0.0f);
 
@@ -51,8 +52,13 @@ class Camera
         // Place the camera (it keeps looking towards -Z). The first position is the one that Reset() returns to
         void SetPosition(const glm::vec3& position);
 
-        // Back to the position of the first load
+        // Back to the position of the first load, and AL isn't rotated
         void Reset();
+
+        // View changes: View = lookAt(...) * ModelRotation, so everything is done by updating the View Matrix only
+        void RotateModel(float yawDegrees, float pitchDegrees);  // whole AL, around global Y / X (according to the view)
+        void MoveSideways(float right, float up);                 // camera translation along its right / up directions
+        void MoveForward(float distance);                         // camera translation along its view direction
 
         // Update Projection matrix for Perspective mode
         void SetPerspective(float fovDegrees, float nearPlane, float farPlane);
@@ -63,6 +69,11 @@ class Camera
         // Handle camera inputs (the window user pointer must be an AppContext, see Context.h)
         void EnableInputs(GLFWwindow* window);
 
+        inline glm::vec3 GetPosition() const { return m_Position; }
+        inline glm::vec3 GetOrientation() const { return m_Orientation; }
+        inline float GetFov() const { return m_Fov; }
         inline glm::mat4 GetViewMatrix() const { return m_View; }
         inline glm::mat4 GetProjectionMatrix() const { return m_Projection; }
+    private:
+        void UpdateView();
 };
